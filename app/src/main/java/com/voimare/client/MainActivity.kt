@@ -15,6 +15,8 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : Activity() {
 
@@ -28,12 +30,13 @@ class MainActivity : Activity() {
         @JvmStatic external fun nativeSurfaceCreated(surface: android.view.Surface): Int
         @JvmStatic external fun nativeRenderFrame(): Int
         @JvmStatic external fun nativeSurfaceDestroyed()
-        
+
         private const val PICK_WORLD_FOLDER = 1001
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var rendering = false
+    private var importingWorld = false
 
     private lateinit var rendererStatus: TextView
     private lateinit var worldStatus: TextView
@@ -45,6 +48,12 @@ class MainActivity : Activity() {
             handler.postDelayed(this, 16)
         }
     }
+
+    private data class DocumentEntry(
+        val id: String,
+        val name: String,
+        val mime: String
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,13 +140,14 @@ class MainActivity : Activity() {
             addView(worldStatus)
         }
 
-        val panelParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
+        root.addView(
+            panel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
         )
-
-        root.addView(panel, panelParams)
 
         setContentView(root)
     }
@@ -165,16 +175,15 @@ class MainActivity : Activity() {
             return
         }
 
-        val treeUri: Uri = data?.data ?: return
+        val treeUri = data?.data ?: return
 
         try {
-            val flags = data.flags and
-                (Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            val readPermission =
+                data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
 
             contentResolver.takePersistableUriPermission(
                 treeUri,
-                flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+                readPermission
             )
 
             validateWorldFolder(treeUri)
@@ -184,24 +193,24 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun validateWorldFolder(treeUri: Uri) {
-        val rootDocumentId =
-            DocumentsContract.getTreeDocumentId(treeUri)
+    private fun queryChildren(
+        treeUri: Uri,
+        parentDocumentId: String
+    ): List<DocumentEntry> {
 
         val childrenUri =
             DocumentsContract.buildChildDocumentsUriUsingTree(
                 treeUri,
-                rootDocumentId
+                parentDocumentId
             )
-
-        var foundLevelDat = false
-        var foundDbDirectory = false
 
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
+
+        val entries = mutableListOf<DocumentEntry>()
 
         contentResolver.query(
             childrenUri,
@@ -210,6 +219,10 @@ class MainActivity : Activity() {
             null,
             null
         )?.use { cursor ->
+
+            val idColumn = cursor.getColumnIndexOrThrow(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID
+            )
 
             val nameColumn = cursor.getColumnIndexOrThrow(
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME
@@ -220,20 +233,32 @@ class MainActivity : Activity() {
             )
 
             while (cursor.moveToNext()) {
-                val name = cursor.getString(nameColumn)
-                val mime = cursor.getString(mimeColumn)
-
-                if (name == "level.dat") {
-                    foundLevelDat = true
-                }
-
-                if (
-                    name == "db" &&
-                    mime == DocumentsContract.Document.MIME_TYPE_DIR
-                ) {
-                    foundDbDirectory = true
-                }
+                entries.add(
+                    DocumentEntry(
+                        cursor.getString(idColumn),
+                        cursor.getString(nameColumn),
+                        cursor.getString(mimeColumn)
+                    )
+                )
             }
+        }
+
+        return entries
+    }
+
+    private fun validateWorldFolder(treeUri: Uri) {
+        val rootDocumentId =
+            DocumentsContract.getTreeDocumentId(treeUri)
+
+        val entries = queryChildren(treeUri, rootDocumentId)
+
+        val foundLevelDat = entries.any {
+            it.name == "level.dat"
+        }
+
+        val foundDbDirectory = entries.any {
+            it.name == "db" &&
+            it.mime == DocumentsContract.Document.MIME_TYPE_DIR
         }
 
         if (foundLevelDat && foundDbDirectory) {
@@ -244,16 +269,146 @@ class MainActivity : Activity() {
 
             worldStatus.text =
                 "World folder recognized!\n" +
-                "level.dat: Found\n" +
-                "db directory: Found\n" +
-                "Folder access: Saved\n" +
-                "Next: Bedrock LevelDB decoding"
+                "Preparing private copy..."
+
+            copyWorldInBackground(treeUri, rootDocumentId)
+
         } else {
             worldStatus.text =
                 "This folder doesn't look like a Bedrock world.\n" +
                 "level.dat: ${if (foundLevelDat) "Found" else "Missing"}\n" +
                 "db directory: ${if (foundDbDirectory) "Found" else "Missing"}\n" +
                 "Select the actual world folder."
+        }
+    }
+
+    private fun copyWorldInBackground(
+        treeUri: Uri,
+        rootDocumentId: String
+    ) {
+        if (importingWorld) return
+        importingWorld = true
+
+        Thread {
+            val destination = File(filesDir, "worlds/imported_world")
+
+            try {
+                deleteRecursively(destination)
+
+                if (!destination.mkdirs() && !destination.isDirectory) {
+                    throw Exception("Could not create destination folder")
+                }
+
+                val entries = queryChildren(treeUri, rootDocumentId)
+
+                val levelDat = entries.firstOrNull {
+                    it.name == "level.dat"
+                } ?: throw Exception("level.dat disappeared")
+
+                val dbDirectory = entries.firstOrNull {
+                    it.name == "db" &&
+                    it.mime == DocumentsContract.Document.MIME_TYPE_DIR
+                } ?: throw Exception("db directory disappeared")
+
+                copyDocument(
+                    treeUri,
+                    levelDat,
+                    File(destination, "level.dat")
+                )
+
+                val dbTarget = File(destination, "db")
+                dbTarget.mkdirs()
+
+                copyDirectory(
+                    treeUri,
+                    dbDirectory.id,
+                    dbTarget
+                )
+
+                getPreferences(MODE_PRIVATE)
+                    .edit()
+                    .putString("bedrock_world_path", destination.absolutePath)
+                    .apply()
+
+                handler.post {
+                    worldStatus.text =
+                        "World copied successfully!\n" +
+                        "level.dat: Copied\n" +
+                        "db directory: Copied\n" +
+                        "Private path saved.\n" +
+                        "Next: Rust database access"
+                }
+
+            } catch (e: Exception) {
+                deleteRecursively(destination)
+
+                handler.post {
+                    worldStatus.text =
+                        "World copy failed:\n${e.message}"
+                }
+
+            } finally {
+                importingWorld = false
+            }
+        }.start()
+    }
+
+    private fun copyDirectory(
+        treeUri: Uri,
+        sourceDocumentId: String,
+        targetDirectory: File
+    ) {
+        val entries = queryChildren(treeUri, sourceDocumentId)
+
+        for (entry in entries) {
+            val target = File(targetDirectory, entry.name)
+
+            if (entry.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                if (!target.mkdirs() && !target.isDirectory) {
+                    throw Exception("Could not create ${entry.name}")
+                }
+
+                copyDirectory(treeUri, entry.id, target)
+
+            } else {
+                copyDocument(treeUri, entry, target)
+            }
+        }
+    }
+
+    private fun copyDocument(
+        treeUri: Uri,
+        entry: DocumentEntry,
+        target: File
+    ) {
+        val documentUri =
+            DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                entry.id
+            )
+
+        target.parentFile?.mkdirs()
+
+        val input = contentResolver.openInputStream(documentUri)
+            ?: throw Exception("Cannot read ${entry.name}")
+
+        input.use { source ->
+            FileOutputStream(target).use { output ->
+                source.copyTo(output)
+                output.flush()
+            }
+        }
+    }
+
+    private fun deleteRecursively(file: File) {
+        if (file.isDirectory) {
+            file.listFiles()?.forEach {
+                deleteRecursively(it)
+            }
+        }
+
+        if (file.exists() && !file.delete()) {
+            throw Exception("Could not remove old imported data")
         }
     }
 
