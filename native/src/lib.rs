@@ -17,8 +17,6 @@ use wgpu::util::DeviceExt;
 const DEPTH_FORMAT: wgpu::TextureFormat =
     wgpu::TextureFormat::Depth24Plus;
 
-const TEXTURE_SIZE: u32 = 16;
-
 const SHADER: &str = r#"
 struct Uniforms {
     transform: mat4x4<f32>,
@@ -48,13 +46,10 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-
     output.position = uniforms.transform *
         vec4<f32>(input.position, 1.0);
-
     output.color = input.color;
     output.uv = input.uv;
-
     return output;
 }
 
@@ -65,7 +60,6 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         block_sampler,
         input.uv
     );
-
     return vec4<f32>(texel.rgb * input.color, texel.a);
 }
 "#;
@@ -137,39 +131,25 @@ fn create_depth_view(
     )
 }
 
-// Generates a small grass-style placeholder texture.
+// Loads the actual grass.png file from native/assets.
 fn create_grass_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> (wgpu::TextureView, wgpu::Sampler) {
-    let mut pixels = Vec::with_capacity(
-        (TEXTURE_SIZE * TEXTURE_SIZE * 4) as usize
-    );
+    let image_data = include_bytes!("../assets/grass.png");
 
-    for y in 0..TEXTURE_SIZE {
-        for x in 0..TEXTURE_SIZE {
-            let noise = (x * 17 + y * 31 + x * y * 7) % 5;
+    let decoded = image::load_from_memory(image_data)
+        .expect("Failed to load grass.png");
 
-            let (r, g, b) = if noise == 0 {
-                (45, 125, 42)
-            } else if noise == 1 {
-                (65, 150, 48)
-            } else if noise == 2 {
-                (75, 165, 55)
-            } else {
-                (55, 140, 45)
-            };
-
-            pixels.extend_from_slice(&[r, g, b, 255]);
-        }
-    }
+    let rgba = decoded.to_rgba8();
+    let (width, height) = rgba.dimensions();
 
     let texture = device.create_texture(
         &wgpu::TextureDescriptor {
-            label: Some("Voimare Grass Placeholder Texture"),
+            label: Some("Voimare Grass PNG Texture"),
             size: wgpu::Extent3d {
-                width: TEXTURE_SIZE,
-                height: TEXTURE_SIZE,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -189,15 +169,15 @@ fn create_grass_texture(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        &pixels,
+        rgba.as_raw(),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(TEXTURE_SIZE * 4),
-            rows_per_image: Some(TEXTURE_SIZE),
+            bytes_per_row: Some(width * 4),
+            rows_per_image: Some(height),
         },
         wgpu::Extent3d {
-            width: TEXTURE_SIZE,
-            height: TEXTURE_SIZE,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
     );
@@ -225,48 +205,47 @@ fn create_cube_vertices() -> (Vec<Vertex>, Vec<u16>) {
     let white = [1.0, 1.0, 1.0];
 
     let vertices = vec![
-        // Front face
-        Vertex { position: [-1.0, -1.0,  1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [ 1.0, -1.0,  1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [ 1.0,  1.0,  1.0], color: white, uv: [1.0, 0.0] },
-        Vertex { position: [-1.0,  1.0,  1.0], color: white, uv: [0.0, 0.0] },
+        // Front
+        Vertex { position: [-1.0, -1.0, 1.0], color: white, uv: [0.0, 1.0] },
+        Vertex { position: [1.0, -1.0, 1.0], color: white, uv: [1.0, 1.0] },
+        Vertex { position: [1.0, 1.0, 1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [-1.0, 1.0, 1.0], color: white, uv: [0.0, 0.0] },
 
-        // Back face
+        // Back
         Vertex { position: [-1.0, -1.0, -1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [ 1.0, -1.0, -1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [ 1.0,  1.0, -1.0], color: white, uv: [0.0, 0.0] },
-        Vertex { position: [-1.0,  1.0, -1.0], color: white, uv: [1.0, 0.0] },
-
-        // Right face
         Vertex { position: [1.0, -1.0, -1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [1.0, -1.0,  1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [1.0,  1.0,  1.0], color: white, uv: [1.0, 0.0] },
-        Vertex { position: [1.0,  1.0, -1.0], color: white, uv: [0.0, 0.0] },
+        Vertex { position: [1.0, 1.0, -1.0], color: white, uv: [0.0, 0.0] },
+        Vertex { position: [-1.0, 1.0, -1.0], color: white, uv: [1.0, 0.0] },
 
-        // Left face
+        // Right
+        Vertex { position: [1.0, -1.0, -1.0], color: white, uv: [0.0, 1.0] },
+        Vertex { position: [1.0, -1.0, 1.0], color: white, uv: [1.0, 1.0] },
+        Vertex { position: [1.0, 1.0, 1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [1.0, 1.0, -1.0], color: white, uv: [0.0, 0.0] },
+
+        // Left
         Vertex { position: [-1.0, -1.0, -1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [-1.0, -1.0,  1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [-1.0,  1.0,  1.0], color: white, uv: [0.0, 0.0] },
-        Vertex { position: [-1.0,  1.0, -1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [-1.0, -1.0, 1.0], color: white, uv: [0.0, 1.0] },
+        Vertex { position: [-1.0, 1.0, 1.0], color: white, uv: [0.0, 0.0] },
+        Vertex { position: [-1.0, 1.0, -1.0], color: white, uv: [1.0, 0.0] },
 
-        // Top face
+        // Top
         Vertex { position: [-1.0, 1.0, -1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [-1.0, 1.0,  1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [ 1.0, 1.0,  1.0], color: white, uv: [1.0, 0.0] },
-        Vertex { position: [ 1.0, 1.0, -1.0], color: white, uv: [0.0, 0.0] },
+        Vertex { position: [-1.0, 1.0, 1.0], color: white, uv: [1.0, 1.0] },
+        Vertex { position: [1.0, 1.0, 1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [1.0, 1.0, -1.0], color: white, uv: [0.0, 0.0] },
 
-        // Bottom face
+        // Bottom
         Vertex { position: [-1.0, -1.0, -1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [-1.0, -1.0,  1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [ 1.0, -1.0,  1.0], color: white, uv: [0.0, 0.0] },
-        Vertex { position: [ 1.0, -1.0, -1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [-1.0, -1.0, 1.0], color: white, uv: [0.0, 1.0] },
+        Vertex { position: [1.0, -1.0, 1.0], color: white, uv: [0.0, 0.0] },
+        Vertex { position: [1.0, -1.0, -1.0], color: white, uv: [1.0, 0.0] },
     ];
 
     let mut indices = Vec::new();
 
     for face in 0..6u16 {
         let base = face * 4;
-
         indices.extend_from_slice(&[
             base, base + 1, base + 2,
             base, base + 2, base + 3,
@@ -292,13 +271,10 @@ fn create_cube_pipeline(
     let shader = device.create_shader_module(
         wgpu::ShaderModuleDescriptor {
             label: Some("Voimare Textured Cube Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                SHADER.into()
-            ),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         },
     );
 
-    // Camera uniform buffer.
     let uniform_buffer = device.create_buffer_init(
         &wgpu::util::BufferInitDescriptor {
             label: Some("Voimare Camera Uniform"),
@@ -312,25 +288,23 @@ fn create_cube_pipeline(
         },
     );
 
-    // Group 0: camera uniform.
-    let uniform_layout =
-        device.create_bind_group_layout(
-            &wgpu::BindGroupLayoutDescriptor {
-                label: Some("Voimare Uniform Layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    }
-                ],
-            },
-        );
+    let uniform_layout = device.create_bind_group_layout(
+        &wgpu::BindGroupLayoutDescriptor {
+            label: Some("Voimare Uniform Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }
+            ],
+        },
+    );
 
     let uniform_bind_group = device.create_bind_group(
         &wgpu::BindGroupDescriptor {
@@ -345,39 +319,36 @@ fn create_cube_pipeline(
         },
     );
 
-    // Create the placeholder block texture.
     let (texture_view, sampler) =
         create_grass_texture(device, queue);
 
-    // Group 1: block texture and sampler.
-    let texture_layout =
-        device.create_bind_group_layout(
-            &wgpu::BindGroupLayoutDescriptor {
-                label: Some("Voimare Texture Layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float {
-                                filterable: true,
-                            },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
+    let texture_layout = device.create_bind_group_layout(
+        &wgpu::BindGroupLayoutDescriptor {
+            label: Some("Voimare Texture Layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float {
+                            filterable: true,
                         },
-                        count: None,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(
-                            wgpu::SamplerBindingType::Filtering
-                        ),
-                        count: None,
-                    },
-                ],
-            },
-        );
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(
+                        wgpu::SamplerBindingType::Filtering
+                    ),
+                    count: None,
+                },
+            ],
+        },
+    );
 
     let texture_bind_group = device.create_bind_group(
         &wgpu::BindGroupDescriptor {
@@ -400,25 +371,22 @@ fn create_cube_pipeline(
         },
     );
 
-    // Both groups are connected to the pipeline.
-    let pipeline_layout =
-        device.create_pipeline_layout(
-            &wgpu::PipelineLayoutDescriptor {
-                label: Some("Voimare Textured Pipeline Layout"),
-                bind_group_layouts: &[
-                    &uniform_layout,
-                    &texture_layout,
-                ],
-                push_constant_ranges: &[],
-            },
-        );
+    let pipeline_layout = device.create_pipeline_layout(
+        &wgpu::PipelineLayoutDescriptor {
+            label: Some("Voimare Textured Pipeline Layout"),
+            bind_group_layouts: &[
+                &uniform_layout,
+                &texture_layout,
+            ],
+            push_constant_ranges: &[],
+        },
+    );
 
-    let attributes =
-        wgpu::vertex_attr_array![
-            0 => Float32x3,
-            1 => Float32x3,
-            2 => Float32x2
-        ];
+    let attributes = wgpu::vertex_attr_array![
+        0 => Float32x3,
+        1 => Float32x3,
+        2 => Float32x2
+    ];
 
     let vertex_layout = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<Vertex>()
@@ -445,15 +413,13 @@ fn create_cube_pipeline(
                 ..Default::default()
             },
 
-            depth_stencil: Some(
-                wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Less,
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }
-            ),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
 
             multisample: Default::default(),
 
@@ -603,25 +569,9 @@ fn draw_frame(state: &RendererState) -> bool {
         );
 
         pass.set_pipeline(&state.pipeline);
-
-        // Bind both groups required by the shader.
-        pass.set_bind_group(
-            0,
-            &state.uniform_bind_group,
-            &[],
-        );
-
-        pass.set_bind_group(
-            1,
-            &state.texture_bind_group,
-            &[],
-        );
-
-        pass.set_vertex_buffer(
-            0,
-            state.vertex_buffer.slice(..),
-        );
-
+        pass.set_bind_group(0, &state.uniform_bind_group, &[]);
+        pass.set_bind_group(1, &state.texture_bind_group, &[]);
+        pass.set_vertex_buffer(0, state.vertex_buffer.slice(..));
         pass.set_index_buffer(
             state.index_buffer.slice(..),
             wgpu::IndexFormat::Uint16,
@@ -639,7 +589,6 @@ fn draw_frame(state: &RendererState) -> bool {
     );
 
     frame.present();
-
     true
 }
 
@@ -812,7 +761,6 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
     };
 
     *renderer = Some(state);
-
     1
 }
 
