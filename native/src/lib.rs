@@ -2,6 +2,12 @@ use jni::objects::{JClass, JObject};
 use jni::sys::jint;
 use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
+use raw_window_handle::{
+    AndroidDisplayHandle,
+    AndroidNdkWindowHandle,
+    RawDisplayHandle,
+    RawWindowHandle,
+};
 use std::sync::{Mutex, OnceLock};
 
 struct RendererState {
@@ -54,7 +60,7 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeGpuCheck(
 
 #[no_mangle]
 pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     java_surface: JObject,
 ) -> jint {
@@ -78,18 +84,26 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
         &wgpu::InstanceDescriptor::default()
     );
 
-    let surface_target = match unsafe {
-        wgpu::SurfaceTargetUnsafe::from_window(&native_window)
-    } {
-        Ok(target) => target,
-        Err(_) => return -2,
+    let raw_window = RawWindowHandle::AndroidNdk(
+        AndroidNdkWindowHandle::new(
+            native_window.ptr().cast()
+        )
+    );
+
+    let raw_display = RawDisplayHandle::Android(
+        AndroidDisplayHandle::new()
+    );
+
+    let surface_target = wgpu::SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: raw_display,
+        raw_window_handle: raw_window,
     };
 
     let surface = match unsafe {
         instance.create_surface_unsafe(surface_target)
     } {
         Ok(surface) => surface,
-        Err(_) => return -3,
+        Err(_) => return -2,
     };
 
     let adapter = match pollster::block_on(
@@ -102,7 +116,7 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
         )
     ) {
         Some(adapter) => adapter,
-        None => return -4,
+        None => return -3,
     };
 
     let (device, queue) = match pollster::block_on(
@@ -112,19 +126,19 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
         )
     ) {
         Ok(result) => result,
-        Err(_) => return -5,
+        Err(_) => return -4,
     };
 
     let capabilities = surface.get_capabilities(&adapter);
 
     let format = match capabilities.formats.first() {
         Some(format) => *format,
-        None => return -6,
+        None => return -5,
     };
 
     let alpha_mode = match capabilities.alpha_modes.first() {
         Some(mode) => *mode,
-        None => return -6,
+        None => return -5,
     };
 
     let config = wgpu::SurfaceConfiguration {
@@ -150,12 +164,12 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
     };
 
     if !draw_first_frame(&state) {
-        return -7;
+        return -6;
     }
 
     let mut renderer = match renderer_slot().lock() {
         Ok(renderer) => renderer,
-        Err(_) => return -8,
+        Err(_) => return -7,
     };
 
     *renderer = Some(state);
