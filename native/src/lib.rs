@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use jni::objects::{JClass, JObject};
+use jni::objects::{JClass, JObject, JString};
 use jni::sys::jint;
 use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
@@ -13,6 +13,13 @@ use raw_window_handle::{
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 use wgpu::util::DeviceExt;
+
+use bedrock_world::{
+    BedrockWorld,
+    OpenOptions,
+    WorldScanOptions,
+    WorldThreadingOptions,
+};
 
 const DEPTH_FORMAT: wgpu::TextureFormat =
     wgpu::TextureFormat::Depth24Plus;
@@ -131,7 +138,6 @@ fn create_depth_view(
     )
 }
 
-// Loads the actual grass.png file from native/assets.
 fn create_grass_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -236,10 +242,10 @@ fn create_cube_vertices() -> (Vec<Vertex>, Vec<u16>) {
         Vertex { position: [1.0, 1.0, -1.0], color: white, uv: [0.0, 0.0] },
 
         // Bottom
-        Vertex { position: [-1.0, -1.0, -1.0], color: white, uv: [1.0, 1.0] },
-        Vertex { position: [-1.0, -1.0, 1.0], color: white, uv: [0.0, 1.0] },
-        Vertex { position: [1.0, -1.0, 1.0], color: white, uv: [0.0, 0.0] },
-        Vertex { position: [1.0, -1.0, -1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [-1.0, -1.0, -1.0], color: white, uv: [0.0, 1.0] },
+        Vertex { position: [-1.0, -1.0, 1.0], color: white, uv: [1.0, 1.0] },
+        Vertex { position: [1.0, -1.0, 1.0], color: white, uv: [1.0, 0.0] },
+        Vertex { position: [1.0, -1.0, -1.0], color: white, uv: [0.0, 0.0] },
     ];
 
     let mut indices = Vec::new();
@@ -794,4 +800,37 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceDestroy
     if let Ok(mut renderer) = renderer_slot().lock() {
         *renderer = None;
     }
+}
+
+// Opens the copied Bedrock world read-only and counts real render chunks.
+#[no_mangle]
+pub extern "system" fn Java_com_voimare_client_MainActivity_nativeInspectWorld(
+    mut env: JNIEnv,
+    _class: JClass,
+    java_path: JString,
+) -> jint {
+    let world_path = match env.get_string(&java_path) {
+        Ok(value) => value.to_string_lossy().into_owned(),
+        Err(_) => return -10,
+    };
+
+    let world = match BedrockWorld::open_blocking(
+        &world_path,
+        OpenOptions::default(),
+    ) {
+        Ok(world) => world,
+        Err(_) => return -11,
+    };
+
+    let chunks = match world.list_render_chunk_positions_blocking(
+        WorldScanOptions {
+            threading: WorldThreadingOptions::Single,
+            ..WorldScanOptions::default()
+        },
+    ) {
+        Ok(chunks) => chunks,
+        Err(_) => return -12,
+    };
+
+    chunks.len().min(i32::MAX as usize) as jint
 }
