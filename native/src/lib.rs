@@ -9,6 +9,8 @@ use raw_window_handle::{
     RawWindowHandle,
 };
 use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
 
 struct RendererState {
     surface: wgpu::Surface<'static>,
@@ -42,7 +44,7 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeGpuCheck(
         &wgpu::InstanceDescriptor::default()
     );
 
-    let adapter = pollster::block_on(
+    match pollster::block_on(
         instance.request_adapter(
             &wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,
@@ -50,9 +52,7 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeGpuCheck(
                 compatible_surface: None,
             }
         )
-    );
-
-    match adapter {
+    ) {
         Some(_) => 1,
         None => 0,
     }
@@ -64,7 +64,6 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
     _class: JClass,
     java_surface: JObject,
 ) -> jint {
-
     let native_window = unsafe {
         NativeWindow::from_surface(
             env.get_native_interface(),
@@ -163,10 +162,6 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
         _native_window: native_window,
     };
 
-    if !draw_first_frame(&state) {
-        return -6;
-    }
-
     let mut renderer = match renderer_slot().lock() {
         Ok(renderer) => renderer,
         Err(_) => return -7,
@@ -177,7 +172,7 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeSurfaceCreated
     1
 }
 
-fn draw_first_frame(state: &RendererState) -> bool {
+fn draw_frame(state: &RendererState) -> bool {
     let frame = match state.surface.get_current_texture() {
         Ok(frame) => frame,
         Err(_) => return false,
@@ -189,7 +184,7 @@ fn draw_first_frame(state: &RendererState) -> bool {
 
     let mut encoder = state.device.create_command_encoder(
         &wgpu::CommandEncoderDescriptor {
-            label: Some("Voimare First Frame"),
+            label: Some("Voimare Frame"),
         }
     );
 
@@ -228,6 +223,28 @@ fn draw_first_frame(state: &RendererState) -> bool {
     frame.present();
 
     true
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_voimare_client_MainActivity_nativeRenderFrame(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    let renderer = match renderer_slot().lock() {
+        Ok(renderer) => renderer,
+        Err(_) => return -1,
+    };
+
+    match renderer.as_ref() {
+        Some(state) => {
+            if draw_frame(state) {
+                1
+            } else {
+                0
+            }
+        }
+        None => -2,
+    }
 }
 
 #[no_mangle]
