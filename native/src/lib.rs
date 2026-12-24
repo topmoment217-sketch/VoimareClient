@@ -25,6 +25,6 @@ pub extern "system" fn Java_com_voimare_client_MainActivity_nativeGpuCheck(
         },
     )) {
         Ok(_adapter) => 1,
-        Err(_) => 0,
+        Err(_error) => 0,
     }
 }
