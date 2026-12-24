@@ -4,6 +4,9 @@ import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.widget.FrameLayout
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -26,13 +29,13 @@ class MainActivity : Activity() {
         val nativeResult = nativeTest()
         val gpuResult = nativeGpuCheck()
 
-        val gpuStatus = if (gpuResult == 1) {
-            "GPU adapter found!"
-        } else {
-            "No GPU adapter found."
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(15, 15, 20))
         }
 
-        val text = TextView(this).apply {
+        val surfaceView = SurfaceView(this)
+
+        val status = TextView(this).apply {
             text = """
                 VoimareClient
 
@@ -40,17 +43,71 @@ class MainActivity : Activity() {
 
                 Native result: $nativeResult
 
-                GPU Status:
-                $gpuStatus
+                GPU Status: ${if (gpuResult == 1) "GPU adapter found!" else "No GPU adapter found."}
+
+                Rendering surface: Initializing...
             """.trimIndent()
 
-            textSize = 20f
+            textSize = 17f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(15, 15, 20))
             gravity = Gravity.CENTER
             setPadding(24, 24, 24, 24)
         }
 
-        setContentView(text)
+        surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                status.text = """
+                    VoimareClient
+
+                    Rust renderer connected!
+
+                    Native result: $nativeResult
+
+                    GPU Status: ${if (gpuResult == 1) "GPU adapter found!" else "No GPU adapter found."}
+
+                    Rendering surface: READY!
+                """.trimIndent()
+            }
+
+            override fun surfaceChanged(
+                holder: SurfaceHolder,
+                format: Int,
+                width: Int,
+                height: Int
+            ) {
+                status.text = """
+                    VoimareClient
+
+                    GPU adapter found!
+
+                    Rendering surface: READY!
+
+                    Resolution: ${width} x ${height}
+                """.trimIndent()
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                status.text = "Rendering surface destroyed."
+            }
+        })
+
+        root.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        root.addView(
+            status,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        setContentView(root)
     }
 }
