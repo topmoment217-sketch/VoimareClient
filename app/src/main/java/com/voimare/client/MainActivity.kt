@@ -8,6 +8,8 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.os.Handler
+import android.os.Looper
 
 class MainActivity : Activity() {
 
@@ -16,17 +18,23 @@ class MainActivity : Activity() {
             System.loadLibrary("voimare_renderer")
         }
 
-        @JvmStatic
-        external fun nativeTest(): Int
+        @JvmStatic external fun nativeTest(): Int
+        @JvmStatic external fun nativeGpuCheck(): Int
+        @JvmStatic external fun nativeSurfaceCreated(surface: android.view.Surface): Int
+        @JvmStatic external fun nativeRenderFrame(): Int
+        @JvmStatic external fun nativeSurfaceDestroyed()
+    }
 
-        @JvmStatic
-        external fun nativeGpuCheck(): Int
+    private val handler = Handler(Looper.getMainLooper())
+    private var rendering = false
 
-        @JvmStatic
-        external fun nativeSurfaceCreated(surface: android.view.Surface): Int
+    private val renderLoop = object : Runnable {
+        override fun run() {
+            if (!rendering) return
 
-        @JvmStatic
-        external fun nativeSurfaceDestroyed()
+            nativeRenderFrame()
+            handler.postDelayed(this, 16)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,16 +62,19 @@ class MainActivity : Activity() {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 val result = nativeSurfaceCreated(holder.surface)
 
+                if (result == 1) {
+                    rendering = true
+                    handler.post(renderLoop)
+                }
+
                 status.text = """
                     VoimareClient
 
-                    Rust connected!
-
-                    Native result: $nativeResult
+                    Rust: ${if (nativeResult == 2026) "Connected" else "Failed"}
 
                     GPU: ${if (gpuResult == 1) "Detected" else "Not detected"}
 
-                    Native surface: ${if (result == 1) "Connected" else "Failed"}
+                    Rendering: ${if (result == 1) "Running" else "Failed ($result)"}
                 """.trimIndent()
             }
 
@@ -78,15 +89,17 @@ class MainActivity : Activity() {
 
                     GPU: ${if (gpuResult == 1) "Detected" else "Not detected"}
 
-                    Native surface: Connected
+                    Rendering: ${if (rendering) "Running" else "Stopped"}
 
                     Resolution: ${width} x ${height}
                 """.trimIndent()
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                rendering = false
+                handler.removeCallbacks(renderLoop)
                 nativeSurfaceDestroyed()
-                status.text = "Rendering surface destroyed."
+                status.text = "Rendering stopped."
             }
         })
 
@@ -107,5 +120,11 @@ class MainActivity : Activity() {
         )
 
         setContentView(root)
+    }
+
+    override fun onPause() {
+        rendering = false
+        handler.removeCallbacks(renderLoop)
+        super.onPause()
     }
 }
