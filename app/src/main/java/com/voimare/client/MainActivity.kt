@@ -21,6 +21,12 @@ class MainActivity : Activity() {
 
         @JvmStatic
         external fun nativeGpuCheck(): Int
+
+        @JvmStatic
+        external fun nativeSurfaceCreated(surface: android.view.Surface): Int
+
+        @JvmStatic
+        external fun nativeSurfaceDestroyed()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,37 +42,28 @@ class MainActivity : Activity() {
         val surfaceView = SurfaceView(this)
 
         val status = TextView(this).apply {
-            text = """
-                VoimareClient
-
-                Rust renderer connected!
-
-                Native result: $nativeResult
-
-                GPU Status: ${if (gpuResult == 1) "GPU adapter found!" else "No GPU adapter found."}
-
-                Rendering surface: Initializing...
-            """.trimIndent()
-
             textSize = 17f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(24, 24, 24, 24)
+            text = "VoimareClient\nInitializing..."
         }
 
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
 
             override fun surfaceCreated(holder: SurfaceHolder) {
+                val result = nativeSurfaceCreated(holder.surface)
+
                 status.text = """
                     VoimareClient
 
-                    Rust renderer connected!
+                    Rust connected!
 
                     Native result: $nativeResult
 
-                    GPU Status: ${if (gpuResult == 1) "GPU adapter found!" else "No GPU adapter found."}
+                    GPU: ${if (gpuResult == 1) "Detected" else "Not detected"}
 
-                    Rendering surface: READY!
+                    Native surface: ${if (result == 1) "Connected" else "Failed"}
                 """.trimIndent()
             }
 
@@ -79,15 +76,16 @@ class MainActivity : Activity() {
                 status.text = """
                     VoimareClient
 
-                    GPU adapter found!
+                    GPU: ${if (gpuResult == 1) "Detected" else "Not detected"}
 
-                    Rendering surface: READY!
+                    Native surface: Connected
 
                     Resolution: ${width} x ${height}
                 """.trimIndent()
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                nativeSurfaceDestroyed()
                 status.text = "Rendering surface destroyed."
             }
         })
