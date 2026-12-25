@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:allowBackup="true"
-        android:label="VoimareClient"
+        android:allowBackup="false"
+        android:label="VM Client"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
