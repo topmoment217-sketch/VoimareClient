@@ -5,7 +5,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -21,7 +23,10 @@ class MainActivity : Activity() {
     }
 
     private lateinit var statusText: TextView
+    private lateinit var overlayStatusText: TextView
     private lateinit var launchButton: Button
+
+    private var pendingOverlayStart = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +36,7 @@ class MainActivity : Activity() {
 
         buildLauncherScreen()
         refreshMinecraftStatus()
+        refreshOverlayStatus()
     }
 
     private fun buildLauncherScreen() {
@@ -80,7 +86,7 @@ class MainActivity : Activity() {
 
         statusText = TextView(this).apply {
             text = "Checking installation..."
-            textSize = 16f
+            textSize = 15f
             setTextColor(Color.WHITE)
             setPadding(0, dp(12), 0, dp(12))
         }
@@ -96,17 +102,61 @@ class MainActivity : Activity() {
             }
         }
 
+        val overlayHeading = TextView(this).apply {
+            text = "FLOATING INTERFACE"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(160, 160, 180))
+            setPadding(0, dp(24), 0, 0)
+        }
+
+        overlayStatusText = TextView(this).apply {
+            text = "Checking overlay permission..."
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(10), 0, dp(12))
+        }
+
+        val enableOverlayButton = Button(this).apply {
+            text = "Enable Floating Interface"
+            isAllCaps = false
+
+            setOnClickListener {
+                enableFloatingInterface()
+            }
+        }
+
+        val disableOverlayButton = Button(this).apply {
+            text = "Disable Floating Interface"
+            isAllCaps = false
+
+            setOnClickListener {
+                pendingOverlayStart = false
+
+                stopService(
+                    Intent(
+                        this@MainActivity,
+                        FloatingOverlayService::class.java
+                    )
+                )
+
+                overlayStatusText.text =
+                    "Floating interface stopped."
+            }
+        }
+
         val refreshButton = Button(this).apply {
-            text = "Refresh status"
+            text = "Refresh Status"
             isAllCaps = false
 
             setOnClickListener {
                 refreshMinecraftStatus()
+                refreshOverlayStatus()
             }
         }
 
         val footer = TextView(this).apply {
-            text = "VM Client • Launcher foundation"
+            text = "VM Client • Android foundation"
             textSize = 12f
             setTextColor(Color.rgb(110, 110, 130))
             gravity = Gravity.CENTER
@@ -114,6 +164,7 @@ class MainActivity : Activity() {
 
         card.addView(statusHeading)
         card.addView(statusText)
+
         card.addView(
             launchButton,
             LinearLayout.LayoutParams(
@@ -121,13 +172,35 @@ class MainActivity : Activity() {
                 dp(54)
             )
         )
+
+        card.addView(overlayHeading)
+        card.addView(overlayStatusText)
+
+        card.addView(
+            enableOverlayButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50)
+            )
+        )
+
+        card.addView(
+            disableOverlayButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50)
+            ).apply {
+                topMargin = dp(6)
+            }
+        )
+
         card.addView(
             refreshButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(48)
             ).apply {
-                topMargin = dp(8)
+                topMargin = dp(14)
             }
         )
 
@@ -174,11 +247,76 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(32)
+                topMargin = dp(24)
             }
         )
 
         setContentView(root)
+    }
+
+    private fun enableFloatingInterface() {
+
+        if (!Settings.canDrawOverlays(this)) {
+
+            pendingOverlayStart = true
+
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                pendingOverlayStart = false
+
+                Toast.makeText(
+                    this,
+                    "Could not open overlay settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+
+            return
+        }
+
+        startFloatingService()
+    }
+
+    private fun startFloatingService() {
+
+        if (!Settings.canDrawOverlays(this)) {
+            overlayStatusText.text =
+                "Overlay permission is not enabled."
+            return
+        }
+
+        val intent = Intent(
+            this,
+            FloatingOverlayService::class.java
+        ).apply {
+            action = FloatingOverlayService.ACTION_START
+        }
+
+        try {
+            startForegroundService(intent)
+
+            overlayStatusText.text =
+                "Starting floating interface..."
+
+            pendingOverlayStart = false
+
+        } catch (e: Exception) {
+
+            overlayStatusText.text =
+                "Could not start overlay: ${e.message}"
+
+            Toast.makeText(
+                this,
+                "Overlay could not start.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun refreshMinecraftStatus() {
@@ -200,6 +338,16 @@ class MainActivity : Activity() {
 
             launchButton.isEnabled = false
         }
+    }
+
+    private fun refreshOverlayStatus() {
+
+        overlayStatusText.text =
+            if (Settings.canDrawOverlays(this)) {
+                "Overlay permission granted."
+            } else {
+                "Overlay permission not granted."
+            }
     }
 
     private fun launchMinecraft() {
@@ -242,6 +390,13 @@ class MainActivity : Activity() {
 
         if (::statusText.isInitialized) {
             refreshMinecraftStatus()
+            refreshOverlayStatus()
+
+            if (pendingOverlayStart &&
+                Settings.canDrawOverlays(this)
+            ) {
+                startFloatingService()
+            }
         }
     }
 
