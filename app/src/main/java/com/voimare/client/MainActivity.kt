@@ -2,16 +2,19 @@ package com.voimare.client
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -40,12 +43,22 @@ class MainActivity : Activity() {
     }
 
     private fun buildLauncherScreen() {
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(32), dp(24), dp(24))
             setBackgroundColor(Color.rgb(12, 12, 18))
+        }
+
+        val scrollView = ScrollView(this).apply {
+            isFillViewport = true
+            addView(
+                root,
+                ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT,
+                    ScrollView.LayoutParams.WRAP_CONTENT
+                )
+            )
         }
 
         val title = TextView(this).apply {
@@ -78,7 +91,7 @@ class MainActivity : Activity() {
         }
 
         val statusHeading = TextView(this).apply {
-            text = "MINECRAFT STATUS"
+            text = "MINECRAFT INSTALLATION"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(160, 160, 180))
@@ -86,7 +99,7 @@ class MainActivity : Activity() {
 
         statusText = TextView(this).apply {
             text = "Checking installation..."
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(0, dp(12), 0, dp(12))
         }
@@ -146,7 +159,7 @@ class MainActivity : Activity() {
         }
 
         val refreshButton = Button(this).apply {
-            text = "Refresh Status"
+            text = "Refresh Installation"
             isAllCaps = false
 
             setOnClickListener {
@@ -156,7 +169,7 @@ class MainActivity : Activity() {
         }
 
         val footer = TextView(this).apply {
-            text = "VM Client • Android foundation"
+            text = "VM Client • Installation Detector"
             textSize = 12f
             setTextColor(Color.rgb(110, 110, 130))
             gravity = Gravity.CENTER
@@ -251,13 +264,97 @@ class MainActivity : Activity() {
             }
         )
 
-        setContentView(root)
+        setContentView(scrollView)
+    }
+
+    private fun refreshMinecraftStatus() {
+        val packageInfo = getMinecraftPackageInfo()
+
+        if (packageInfo == null) {
+            statusText.text =
+                "Minecraft package not detected.\n\n" +
+                "Expected package:\n$MINECRAFT_PACKAGE\n\n" +
+                "Install Minecraft and refresh."
+
+            launchButton.isEnabled = false
+            return
+        }
+
+        val versionName =
+            packageInfo.versionName ?: "Unknown"
+
+        val versionCode = if (Build.VERSION.SDK_INT >= 28) {
+            packageInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.versionCode.toLong()
+        }
+
+        val appLabel = try {
+            packageManager.getApplicationLabel(
+                packageInfo.applicationInfo!!
+            ).toString()
+        } catch (_: Exception) {
+            "Unknown"
+        }
+
+        val installer = getInstallerSource()
+
+        statusText.text =
+            "Package detected.\n\n" +
+            "App: $appLabel\n" +
+            "Package: $MINECRAFT_PACKAGE\n" +
+            "Version: $versionName\n" +
+            "Version code: $versionCode\n" +
+            "Installer: $installer\n\n" +
+            "Note: Package detection does not verify " +
+            "whether this is an official installation."
+
+        launchButton.isEnabled = true
+    }
+
+    private fun getMinecraftPackageInfo(): PackageInfo? {
+        return try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(
+                MINECRAFT_PACKAGE,
+                0
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getInstallerSource(): String {
+        return try {
+            val installer = if (Build.VERSION.SDK_INT >= 30) {
+                packageManager
+                    .getInstallSourceInfo(MINECRAFT_PACKAGE)
+                    .installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getInstallerPackageName(
+                    MINECRAFT_PACKAGE
+                )
+            }
+
+            when (installer) {
+                "com.android.vending" ->
+                    "Google Play Store"
+
+                null ->
+                    "Unknown / unavailable"
+
+                else ->
+                    installer
+            }
+        } catch (_: Exception) {
+            "Unavailable"
+        }
     }
 
     private fun enableFloatingInterface() {
-
         if (!Settings.canDrawOverlays(this)) {
-
             pendingOverlayStart = true
 
             val intent = Intent(
@@ -284,7 +381,6 @@ class MainActivity : Activity() {
     }
 
     private fun startFloatingService() {
-
         if (!Settings.canDrawOverlays(this)) {
             overlayStatusText.text =
                 "Overlay permission is not enabled."
@@ -307,7 +403,6 @@ class MainActivity : Activity() {
             pendingOverlayStart = false
 
         } catch (e: Exception) {
-
             overlayStatusText.text =
                 "Could not start overlay: ${e.message}"
 
@@ -319,29 +414,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun refreshMinecraftStatus() {
-
-        val launchIntent =
-            packageManager.getLaunchIntentForPackage(
-                MINECRAFT_PACKAGE
-            )
-
-        if (launchIntent != null) {
-            statusText.text =
-                "Minecraft Bedrock detected.\nReady to launch."
-
-            launchButton.isEnabled = true
-        } else {
-            statusText.text =
-                "Minecraft Bedrock was not detected.\n" +
-                "Install the official Minecraft app, then refresh."
-
-            launchButton.isEnabled = false
-        }
-    }
-
     private fun refreshOverlayStatus() {
-
         overlayStatusText.text =
             if (Settings.canDrawOverlays(this)) {
                 "Overlay permission granted."
@@ -351,7 +424,6 @@ class MainActivity : Activity() {
     }
 
     private fun launchMinecraft() {
-
         val intent =
             packageManager.getLaunchIntentForPackage(
                 MINECRAFT_PACKAGE
@@ -401,7 +473,9 @@ class MainActivity : Activity() {
     }
 
     private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
+        return (
+            value * resources.displayMetrics.density
+        ).toInt()
     }
 
     private fun roundedBackground(
