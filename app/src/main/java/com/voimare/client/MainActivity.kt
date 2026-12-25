@@ -27,14 +27,20 @@ class MainActivity : Activity() {
 
         @JvmStatic external fun nativeTest(): Int
         @JvmStatic external fun nativeGpuCheck(): Int
-        @JvmStatic external fun nativeSurfaceCreated(surface: android.view.Surface): Int
+        @JvmStatic external fun nativeSurfaceCreated(
+            surface: android.view.Surface
+        ): Int
         @JvmStatic external fun nativeRenderFrame(): Int
         @JvmStatic external fun nativeSurfaceDestroyed()
+
+        // Calls the Rust Bedrock database reader.
+        @JvmStatic external fun nativeInspectWorld(path: String): Int
 
         private const val PICK_WORLD_FOLDER = 1001
     }
 
     private val handler = Handler(Looper.getMainLooper())
+
     private var rendering = false
     private var importingWorld = false
 
@@ -67,40 +73,43 @@ class MainActivity : Activity() {
 
         val surfaceView = SurfaceView(this)
 
-        surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                val result = nativeSurfaceCreated(holder.surface)
+        surfaceView.holder.addCallback(
+            object : SurfaceHolder.Callback {
 
-                if (result == 1) {
-                    rendering = true
-                    handler.post(renderLoop)
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    val result = nativeSurfaceCreated(holder.surface)
+
+                    if (result == 1) {
+                        rendering = true
+                        handler.post(renderLoop)
+                    }
+
+                    rendererStatus.text =
+                        "Rust: ${if (nativeResult == 2026) "Connected" else "Failed"}" +
+                        "\nGPU: ${if (gpuResult == 1) "Detected" else "Not detected"}" +
+                        "\nRendering: ${if (result == 1) "Running" else "Failed ($result)"}"
                 }
 
-                rendererStatus.text =
-                    "Rust: ${if (nativeResult == 2026) "Connected" else "Failed"}" +
-                    "\nGPU: ${if (gpuResult == 1) "Detected" else "Not detected"}" +
-                    "\nRendering: ${if (result == 1) "Running" else "Failed ($result)"}"
-            }
+                override fun surfaceChanged(
+                    holder: SurfaceHolder,
+                    format: Int,
+                    width: Int,
+                    height: Int
+                ) {
+                    rendererStatus.text =
+                        "GPU: ${if (gpuResult == 1) "Detected" else "Not detected"}" +
+                        "\nRendering: ${if (rendering) "Running" else "Stopped"}" +
+                        "\nResolution: ${width} x ${height}"
+                }
 
-            override fun surfaceChanged(
-                holder: SurfaceHolder,
-                format: Int,
-                width: Int,
-                height: Int
-            ) {
-                rendererStatus.text =
-                    "GPU: ${if (gpuResult == 1) "Detected" else "Not detected"}" +
-                    "\nRendering: ${if (rendering) "Running" else "Stopped"}" +
-                    "\nResolution: ${width} x ${height}"
+                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                    rendering = false
+                    handler.removeCallbacks(renderLoop)
+                    nativeSurfaceDestroyed()
+                    rendererStatus.text = "Rendering stopped."
+                }
             }
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                rendering = false
-                handler.removeCallbacks(renderLoop)
-                nativeSurfaceDestroyed()
-                rendererStatus.text = "Rendering stopped."
-            }
-        })
+        )
 
         root.addView(
             surfaceView,
@@ -126,6 +135,7 @@ class MainActivity : Activity() {
 
         val selectWorldButton = Button(this).apply {
             text = "Import Bedrock World"
+
             setOnClickListener {
                 openWorldPicker()
             }
@@ -135,6 +145,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(12, 12, 12, 12)
             setBackgroundColor(Color.argb(210, 20, 20, 28))
+
             addView(rendererStatus)
             addView(selectWorldButton)
             addView(worldStatus)
@@ -150,6 +161,16 @@ class MainActivity : Activity() {
         )
 
         setContentView(root)
+
+        // Show the previously imported world if one exists.
+        val savedPath = getPreferences(MODE_PRIVATE)
+            .getString("bedrock_world_path", null)
+
+        if (savedPath != null && File(savedPath, "db").isDirectory) {
+            worldStatus.text =
+                "Previously imported world found.\n" +
+                "Select Import Bedrock World to inspect it again."
+        }
     }
 
     private fun openWorldPicker() {
@@ -262,6 +283,7 @@ class MainActivity : Activity() {
         }
 
         if (foundLevelDat && foundDbDirectory) {
+
             getPreferences(MODE_PRIVATE)
                 .edit()
                 .putString("bedrock_world_uri", treeUri.toString())
@@ -287,10 +309,12 @@ class MainActivity : Activity() {
         rootDocumentId: String
     ) {
         if (importingWorld) return
+
         importingWorld = true
 
         Thread {
-            val destination = File(filesDir, "worlds/imported_world")
+            val destination =
+                File(filesDir, "worlds/imported_world")
 
             try {
                 deleteRecursively(destination)
@@ -317,7 +341,10 @@ class MainActivity : Activity() {
                 )
 
                 val dbTarget = File(destination, "db")
-                dbTarget.mkdirs()
+
+                if (!dbTarget.mkdirs() && !dbTarget.isDirectory) {
+                    throw Exception("Could not create db directory")
+                }
 
                 copyDirectory(
                     treeUri,
@@ -327,24 +354,40 @@ class MainActivity : Activity() {
 
                 getPreferences(MODE_PRIVATE)
                     .edit()
-                    .putString("bedrock_world_path", destination.absolutePath)
+                    .putString(
+                        "bedrock_world_path",
+                        destination.absolutePath
+                    )
                     .apply()
 
                 handler.post {
                     worldStatus.text =
                         "World copied successfully!\n" +
-                        "level.dat: Copied\n" +
-                        "db directory: Copied\n" +
-                        "Private path saved.\n" +
-                        "Next: Rust database access"
+                        "Starting Rust database scan..."
+                }
+
+                // The native database scan runs off the UI thread.
+                val chunkCount =
+                    nativeInspectWorld(destination.absolutePath)
+
+                handler.post {
+                    if (chunkCount >= 0) {
+                        worldStatus.text =
+                            "Bedrock database opened!\n" +
+                            "Database: Read-only\n" +
+                            "Render chunks found: $chunkCount\n" +
+                            "Rust database reader: Working"
+                    } else {
+                        worldStatus.text =
+                            "World copied, but database inspection failed.\n" +
+                            "Rust error code: $chunkCount"
+                    }
                 }
 
             } catch (e: Exception) {
-                deleteRecursively(destination)
-
                 handler.post {
                     worldStatus.text =
-                        "World copy failed:\n${e.message}"
+                        "World import failed:\n${e.message}"
                 }
 
             } finally {
@@ -364,14 +407,23 @@ class MainActivity : Activity() {
             val target = File(targetDirectory, entry.name)
 
             if (entry.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+
                 if (!target.mkdirs() && !target.isDirectory) {
                     throw Exception("Could not create ${entry.name}")
                 }
 
-                copyDirectory(treeUri, entry.id, target)
+                copyDirectory(
+                    treeUri,
+                    entry.id,
+                    target
+                )
 
             } else {
-                copyDocument(treeUri, entry, target)
+                copyDocument(
+                    treeUri,
+                    entry,
+                    target
+                )
             }
         }
     }
