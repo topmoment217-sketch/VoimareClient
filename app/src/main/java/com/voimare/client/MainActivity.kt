@@ -196,9 +196,8 @@ class MainActivity : Activity(),
             holder.addCallback(this@MainActivity)
         }
 
-        sessionStatusText = createSessionLabel(
-            "VM CLIENT SESSION"
-        )
+        sessionStatusText =
+            createSessionLabel("VM CLIENT SESSION")
 
         val exitButton = createSessionLabel("EXIT").apply {
             setOnClickListener {
@@ -295,7 +294,8 @@ class MainActivity : Activity(),
             rendererStarted = true
             sessionStatusText.text = "VM CLIENT SESSION"
 
-            Choreographer.getInstance().postFrameCallback(this)
+            Choreographer.getInstance()
+                .postFrameCallback(this)
         } else {
             sessionStatusText.text =
                 "Renderer could not start ($result)"
@@ -312,7 +312,8 @@ class MainActivity : Activity(),
         }
 
         if (result == 1) {
-            Choreographer.getInstance().postFrameCallback(this)
+            Choreographer.getInstance()
+                .postFrameCallback(this)
         } else {
             stopRenderer()
 
@@ -328,7 +329,8 @@ class MainActivity : Activity(),
 
         rendererStarted = false
 
-        Choreographer.getInstance().removeFrameCallback(this)
+        Choreographer.getInstance()
+            .removeFrameCallback(this)
 
         try {
             nativeSurfaceDestroyed()
@@ -369,6 +371,7 @@ class MainActivity : Activity(),
         super.onPause()
     }
 
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (clientSessionOpen) {
             closeClientSession()
