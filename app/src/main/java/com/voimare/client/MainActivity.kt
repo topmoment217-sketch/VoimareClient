@@ -50,15 +50,10 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(12, 12, 18))
         }
 
+        // Corrected: use the default ScrollView layout parameters.
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
-            addView(
-                root,
-                ScrollView.LayoutParams(
-                    ScrollView.LayoutParams.MATCH_PARENT,
-                    ScrollView.LayoutParams.WRAP_CONTENT
-                )
-            )
+            addView(root)
         }
 
         val title = TextView(this).apply {
