@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use jni::objects::{JClass, JObject, JString};
-use jni::sys::jint;
+use jni::sys::{jint, jstring};
 use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{
@@ -848,7 +848,8 @@ pub extern "system" fn Java_com_voimare_client_VmNativeBridge_nativeProtocolVers
 pub extern "system" fn Java_com_voimare_client_VmNativeBridge_nativeBridgeStatus(
     mut env: JNIEnv,
     _object: JObject,
-) -> JString {
+) -> jstring {
     env.new_string("VM native integration core online")
         .expect("Could not create native status string")
+        .into_raw()
 }
