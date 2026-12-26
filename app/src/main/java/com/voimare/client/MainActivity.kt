@@ -23,13 +23,25 @@ class MainActivity : Activity() {
     companion object {
         private const val MINECRAFT_PACKAGE =
             "com.mojang.minecraftpe"
+
+        private const val PREFS_NAME = "vm_client_settings"
+        private const val PREF_OVERLAY_MODE = "overlay_mode"
+
+        private const val MODE_ALWAYS = "always"
+        private const val MODE_PAUSE = "pause"
+        private const val MODE_DISABLED = "disabled"
     }
 
     private lateinit var statusText: TextView
     private lateinit var overlayStatusText: TextView
+    private lateinit var selectedModeText: TextView
     private lateinit var launchButton: Button
 
     private var pendingOverlayStart = false
+
+    private val preferences by lazy {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,7 +62,6 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(12, 12, 18))
         }
 
-        // Corrected: use the default ScrollView layout parameters.
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
             addView(root)
@@ -85,12 +96,9 @@ class MainActivity : Activity() {
             )
         }
 
-        val statusHeading = TextView(this).apply {
-            text = "MINECRAFT INSTALLATION"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(160, 160, 180))
-        }
+        val statusHeading = createHeading(
+            "MINECRAFT INSTALLATION"
+        )
 
         statusText = TextView(this).apply {
             text = "Checking installation..."
@@ -104,59 +112,62 @@ class MainActivity : Activity() {
             textSize = 14f
             isAllCaps = false
             isEnabled = false
-
             setOnClickListener {
                 launchMinecraft()
             }
         }
 
-        val overlayHeading = TextView(this).apply {
-            text = "FLOATING INTERFACE"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(160, 160, 180))
-            setPadding(0, dp(24), 0, 0)
+        val overlayHeading = createHeading(
+            "FLOATING INTERFACE"
+        ).apply {
+            setPadding(0, dp(26), 0, 0)
         }
 
         overlayStatusText = TextView(this).apply {
-            text = "Checking overlay permission..."
-            textSize = 14f
+            textSize = 13f
             setTextColor(Color.WHITE)
-            setPadding(0, dp(10), 0, dp(12))
+            setPadding(0, dp(10), 0, dp(8))
         }
 
-        val enableOverlayButton = Button(this).apply {
-            text = "Enable Floating Interface"
-            isAllCaps = false
+        val modeHeading = createHeading(
+            "DISPLAY MODE"
+        ).apply {
+            setPadding(0, dp(16), 0, dp(8))
+        }
 
+        selectedModeText = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(190, 190, 210))
+            setPadding(0, dp(4), 0, dp(12))
+        }
+
+        val alwaysButton = Button(this).apply {
+            text = "Always visible"
+            isAllCaps = false
             setOnClickListener {
-                enableFloatingInterface()
+                selectOverlayMode(MODE_ALWAYS)
             }
         }
 
-        val disableOverlayButton = Button(this).apply {
-            text = "Disable Floating Interface"
+        val pauseButton = Button(this).apply {
+            text = "Pause menu only"
             isAllCaps = false
-
             setOnClickListener {
-                pendingOverlayStart = false
+                selectOverlayMode(MODE_PAUSE)
+            }
+        }
 
-                stopService(
-                    Intent(
-                        this@MainActivity,
-                        FloatingOverlayService::class.java
-                    )
-                )
-
-                overlayStatusText.text =
-                    "Floating interface stopped."
+        val disabledButton = Button(this).apply {
+            text = "Disabled"
+            isAllCaps = false
+            setOnClickListener {
+                selectOverlayMode(MODE_DISABLED)
             }
         }
 
         val refreshButton = Button(this).apply {
             text = "Refresh Installation"
             isAllCaps = false
-
             setOnClickListener {
                 refreshMinecraftStatus()
                 refreshOverlayStatus()
@@ -164,7 +175,7 @@ class MainActivity : Activity() {
         }
 
         val footer = TextView(this).apply {
-            text = "VM Client • Installation Detector"
+            text = "VM Client • Bedrock Interface"
             textSize = 12f
             setTextColor(Color.rgb(110, 110, 130))
             gravity = Gravity.CENTER
@@ -175,91 +186,79 @@ class MainActivity : Activity() {
 
         card.addView(
             launchButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(54)
-            )
+            fullWidthParams(54)
         )
 
         card.addView(overlayHeading)
         card.addView(overlayStatusText)
+        card.addView(modeHeading)
+        card.addView(selectedModeText)
 
-        card.addView(
-            enableOverlayButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(50)
-            )
-        )
-
-        card.addView(
-            disableOverlayButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(50)
-            ).apply {
-                topMargin = dp(6)
-            }
-        )
+        card.addView(alwaysButton, fullWidthParams(50))
+        card.addView(pauseButton, fullWidthParams(50))
+        card.addView(disabledButton, fullWidthParams(50))
 
         card.addView(
             refreshButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48)
-            ).apply {
+            fullWidthParams(48).apply {
                 topMargin = dp(14)
             }
         )
 
-        root.addView(
-            title,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        root.addView(title, fullWidthWrapParams())
 
         root.addView(
             subtitle,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
+            fullWidthWrapParams().apply {
                 topMargin = dp(6)
             }
         )
 
         root.addView(
             divider,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(1)
-            ).apply {
+            fullWidthParams(1).apply {
                 topMargin = dp(32)
                 bottomMargin = dp(28)
             }
         )
 
-        root.addView(
-            card,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        root.addView(card, fullWidthWrapParams())
 
         root.addView(
             footer,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
+            fullWidthWrapParams().apply {
                 topMargin = dp(24)
             }
         )
 
         setContentView(scrollView)
+
+        updateSelectedModeText()
+    }
+
+    private fun createHeading(textValue: String): TextView {
+        return TextView(this).apply {
+            text = textValue
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(160, 160, 180))
+        }
+    }
+
+    private fun fullWidthParams(height: Int):
+        LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(height)
+        )
+    }
+
+    private fun fullWidthWrapParams():
+        LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
     }
 
     private fun refreshMinecraftStatus() {
@@ -268,8 +267,7 @@ class MainActivity : Activity() {
         if (packageInfo == null) {
             statusText.text =
                 "Minecraft package not detected.\n\n" +
-                "Expected package:\n$MINECRAFT_PACKAGE\n\n" +
-                "Install Minecraft and refresh."
+                "Expected package:\n$MINECRAFT_PACKAGE"
 
             launchButton.isEnabled = false
             return
@@ -293,17 +291,14 @@ class MainActivity : Activity() {
             "Unknown"
         }
 
-        val installer = getInstallerSource()
-
         statusText.text =
             "Package detected.\n\n" +
             "App: $appLabel\n" +
             "Package: $MINECRAFT_PACKAGE\n" +
             "Version: $versionName\n" +
             "Version code: $versionCode\n" +
-            "Installer: $installer\n\n" +
-            "Note: Package detection does not verify " +
-            "whether this is an official installation."
+            "Installer: ${getInstallerSource()}\n\n" +
+            "Package detection does not verify official ownership."
 
         launchButton.isEnabled = true
     }
@@ -334,45 +329,77 @@ class MainActivity : Activity() {
             }
 
             when (installer) {
-                "com.android.vending" ->
-                    "Google Play Store"
-
-                null ->
-                    "Unknown / unavailable"
-
-                else ->
-                    installer
+                "com.android.vending" -> "Google Play Store"
+                null -> "Unknown / unavailable"
+                else -> installer
             }
         } catch (_: Exception) {
             "Unavailable"
         }
     }
 
-    private fun enableFloatingInterface() {
-        if (!Settings.canDrawOverlays(this)) {
-            pendingOverlayStart = true
+    private fun selectOverlayMode(mode: String) {
+        preferences.edit()
+            .putString(PREF_OVERLAY_MODE, mode)
+            .apply()
 
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:$packageName")
-            )
+        pendingOverlayStart = false
 
-            try {
-                startActivity(intent)
-            } catch (_: Exception) {
-                pendingOverlayStart = false
+        when (mode) {
+            MODE_ALWAYS -> {
+                if (!Settings.canDrawOverlays(this)) {
+                    pendingOverlayStart = true
+
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+
+                    startActivity(intent)
+                } else {
+                    startFloatingService()
+                }
+            }
+
+            MODE_PAUSE -> {
+                stopFloatingService()
 
                 Toast.makeText(
                     this,
-                    "Could not open overlay settings.",
+                    "Pause-only mode saved. Game integration is required to activate it.",
                     Toast.LENGTH_LONG
                 ).show()
             }
 
-            return
+            MODE_DISABLED -> {
+                stopFloatingService()
+            }
         }
 
-        startFloatingService()
+        updateSelectedModeText()
+        refreshOverlayStatus()
+    }
+
+    private fun updateSelectedModeText() {
+        val mode = preferences.getString(
+            PREF_OVERLAY_MODE,
+            MODE_ALWAYS
+        ) ?: MODE_ALWAYS
+
+        selectedModeText.text = when (mode) {
+            MODE_ALWAYS ->
+                "Selected: Always visible"
+
+            MODE_PAUSE ->
+                "Selected: Pause menu only\n" +
+                "Waiting for Minecraft game integration."
+
+            MODE_DISABLED ->
+                "Selected: Disabled"
+
+            else ->
+                "Selected: Always visible"
+        }
     }
 
     private fun startFloatingService() {
@@ -391,31 +418,44 @@ class MainActivity : Activity() {
 
         try {
             startForegroundService(intent)
-
             overlayStatusText.text =
-                "Starting floating interface..."
-
-            pendingOverlayStart = false
-
+                "Floating interface is starting."
         } catch (e: Exception) {
             overlayStatusText.text =
                 "Could not start overlay: ${e.message}"
-
-            Toast.makeText(
-                this,
-                "Overlay could not start.",
-                Toast.LENGTH_LONG
-            ).show()
         }
     }
 
-    private fun refreshOverlayStatus() {
+    private fun stopFloatingService() {
+        stopService(
+            Intent(
+                this,
+                FloatingOverlayService::class.java
+            )
+        )
+
         overlayStatusText.text =
-            if (Settings.canDrawOverlays(this)) {
-                "Overlay permission granted."
-            } else {
-                "Overlay permission not granted."
-            }
+            "Floating interface stopped."
+    }
+
+    private fun refreshOverlayStatus() {
+        val permissionGranted =
+            Settings.canDrawOverlays(this)
+
+        val mode = preferences.getString(
+            PREF_OVERLAY_MODE,
+            MODE_ALWAYS
+        ) ?: MODE_ALWAYS
+
+        overlayStatusText.text =
+            "Overlay permission: " +
+            if (permissionGranted) "Granted" else "Not granted"
+
+        if (!permissionGranted && mode == MODE_ALWAYS) {
+            overlayStatusText.append(
+                "\nEnable permission to display the button."
+            )
+        }
     }
 
     private fun launchMinecraft() {
@@ -427,22 +467,13 @@ class MainActivity : Activity() {
         if (intent == null) {
             statusText.text =
                 "Minecraft is unavailable. Refresh to check again."
-
             launchButton.isEnabled = false
-
-            Toast.makeText(
-                this,
-                "Minecraft was not found.",
-                Toast.LENGTH_SHORT
-            ).show()
-
             return
         }
 
         try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(intent)
-
         } catch (e: Exception) {
             Toast.makeText(
                 this,
@@ -458,11 +489,21 @@ class MainActivity : Activity() {
         if (::statusText.isInitialized) {
             refreshMinecraftStatus()
             refreshOverlayStatus()
+            updateSelectedModeText()
 
             if (pendingOverlayStart &&
                 Settings.canDrawOverlays(this)
             ) {
-                startFloatingService()
+                pendingOverlayStart = false
+
+                val mode = preferences.getString(
+                    PREF_OVERLAY_MODE,
+                    MODE_ALWAYS
+                )
+
+                if (mode == MODE_ALWAYS) {
+                    startFloatingService()
+                }
             }
         }
     }
