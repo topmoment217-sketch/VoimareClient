@@ -21,8 +21,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     companion object {
-        private const val MINECRAFT_PACKAGE =
-            "com.mojang.minecraftpe"
+        private const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
 
         private const val PREFS_NAME = "vm_client_settings"
         private const val PREF_OVERLAY_MODE = "overlay_mode"
@@ -35,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var overlayStatusText: TextView
     private lateinit var selectedModeText: TextView
+    private lateinit var integrationStatusText: TextView
     private lateinit var launchButton: Button
 
     private var pendingOverlayStart = false
@@ -50,6 +50,11 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(12, 12, 18)
 
         buildLauncherScreen()
+
+        // Initialize the Kotlin-to-Rust bridge.
+        integrationStatusText.text =
+            VmIntegrationManager.initialize()
+
         refreshMinecraftStatus()
         refreshOverlayStatus()
     }
@@ -96,9 +101,7 @@ class MainActivity : Activity() {
             )
         }
 
-        val statusHeading = createHeading(
-            "MINECRAFT INSTALLATION"
-        )
+        val statusHeading = createHeading("MINECRAFT INSTALLATION")
 
         statusText = TextView(this).apply {
             text = "Checking installation..."
@@ -112,16 +115,25 @@ class MainActivity : Activity() {
             textSize = 14f
             isAllCaps = false
             isEnabled = false
-            setOnClickListener {
-                launchMinecraft()
-            }
+            setOnClickListener { launchMinecraft() }
         }
 
-        val overlayHeading = createHeading(
-            "FLOATING INTERFACE"
-        ).apply {
-            setPadding(0, dp(26), 0, 0)
+        val integrationHeading =
+            createHeading("NATIVE INTEGRATION").apply {
+                setPadding(0, dp(24), 0, dp(8))
+            }
+
+        integrationStatusText = TextView(this).apply {
+            text = "Initializing native core..."
+            textSize = 13f
+            setTextColor(Color.rgb(190, 210, 190))
+            setPadding(0, dp(4), 0, dp(8))
         }
+
+        val overlayHeading =
+            createHeading("FLOATING INTERFACE").apply {
+                setPadding(0, dp(26), 0, 0)
+            }
 
         overlayStatusText = TextView(this).apply {
             textSize = 13f
@@ -129,11 +141,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, dp(8))
         }
 
-        val modeHeading = createHeading(
-            "DISPLAY MODE"
-        ).apply {
-            setPadding(0, dp(16), 0, dp(8))
-        }
+        val modeHeading =
+            createHeading("DISPLAY MODE").apply {
+                setPadding(0, dp(16), 0, dp(8))
+            }
 
         selectedModeText = TextView(this).apply {
             textSize = 13f
@@ -144,25 +155,19 @@ class MainActivity : Activity() {
         val alwaysButton = Button(this).apply {
             text = "Always visible"
             isAllCaps = false
-            setOnClickListener {
-                selectOverlayMode(MODE_ALWAYS)
-            }
+            setOnClickListener { selectOverlayMode(MODE_ALWAYS) }
         }
 
         val pauseButton = Button(this).apply {
             text = "Pause menu only"
             isAllCaps = false
-            setOnClickListener {
-                selectOverlayMode(MODE_PAUSE)
-            }
+            setOnClickListener { selectOverlayMode(MODE_PAUSE) }
         }
 
         val disabledButton = Button(this).apply {
             text = "Disabled"
             isAllCaps = false
-            setOnClickListener {
-                selectOverlayMode(MODE_DISABLED)
-            }
+            setOnClickListener { selectOverlayMode(MODE_DISABLED) }
         }
 
         val refreshButton = Button(this).apply {
@@ -171,6 +176,8 @@ class MainActivity : Activity() {
             setOnClickListener {
                 refreshMinecraftStatus()
                 refreshOverlayStatus()
+                integrationStatusText.text =
+                    VmIntegrationManager.initialize()
             }
         }
 
@@ -183,11 +190,10 @@ class MainActivity : Activity() {
 
         card.addView(statusHeading)
         card.addView(statusText)
+        card.addView(launchButton, fullWidthParams(54))
 
-        card.addView(
-            launchButton,
-            fullWidthParams(54)
-        )
+        card.addView(integrationHeading)
+        card.addView(integrationStatusText)
 
         card.addView(overlayHeading)
         card.addView(overlayStatusText)
@@ -232,7 +238,6 @@ class MainActivity : Activity() {
         )
 
         setContentView(scrollView)
-
         updateSelectedModeText()
     }
 
@@ -273,8 +278,7 @@ class MainActivity : Activity() {
             return
         }
 
-        val versionName =
-            packageInfo.versionName ?: "Unknown"
+        val versionName = packageInfo.versionName ?: "Unknown"
 
         val versionCode = if (Build.VERSION.SDK_INT >= 28) {
             packageInfo.longVersionCode
@@ -306,10 +310,7 @@ class MainActivity : Activity() {
     private fun getMinecraftPackageInfo(): PackageInfo? {
         return try {
             @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(
-                MINECRAFT_PACKAGE,
-                0
-            )
+            packageManager.getPackageInfo(MINECRAFT_PACKAGE, 0)
         } catch (_: Exception) {
             null
         }
@@ -371,9 +372,7 @@ class MainActivity : Activity() {
                 ).show()
             }
 
-            MODE_DISABLED -> {
-                stopFloatingService()
-            }
+            MODE_DISABLED -> stopFloatingService()
         }
 
         updateSelectedModeText()
@@ -387,18 +386,15 @@ class MainActivity : Activity() {
         ) ?: MODE_ALWAYS
 
         selectedModeText.text = when (mode) {
-            MODE_ALWAYS ->
-                "Selected: Always visible"
+            MODE_ALWAYS -> "Selected: Always visible"
 
             MODE_PAUSE ->
                 "Selected: Pause menu only\n" +
                 "Waiting for Minecraft game integration."
 
-            MODE_DISABLED ->
-                "Selected: Disabled"
+            MODE_DISABLED -> "Selected: Disabled"
 
-            else ->
-                "Selected: Always visible"
+            else -> "Selected: Always visible"
         }
     }
 
@@ -428,10 +424,7 @@ class MainActivity : Activity() {
 
     private fun stopFloatingService() {
         stopService(
-            Intent(
-                this,
-                FloatingOverlayService::class.java
-            )
+            Intent(this, FloatingOverlayService::class.java)
         )
 
         overlayStatusText.text =
@@ -439,8 +432,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshOverlayStatus() {
-        val permissionGranted =
-            Settings.canDrawOverlays(this)
+        val permissionGranted = Settings.canDrawOverlays(this)
 
         val mode = preferences.getString(
             PREF_OVERLAY_MODE,
