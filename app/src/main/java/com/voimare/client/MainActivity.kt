@@ -1,47 +1,37 @@
 package com.voimare.client
 
 import android.app.Activity
-import android.content.Intent
-import android.content.pm.PackageInfo
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.view.Choreographer
 import android.view.Gravity
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 
-class MainActivity : Activity() {
+class MainActivity : Activity(),
+    SurfaceHolder.Callback,
+    Choreographer.FrameCallback {
 
-    companion object {
-        private const val MINECRAFT_PACKAGE = "com.mojang.minecraftpe"
+    private lateinit var surfaceView: SurfaceView
+    private lateinit var sessionStatusText: TextView
 
-        private const val PREFS_NAME = "vm_client_settings"
-        private const val PREF_OVERLAY_MODE = "overlay_mode"
+    private var currentSurface: Surface? = null
+    private var rendererStarted = false
+    private var clientSessionOpen = false
 
-        private const val MODE_ALWAYS = "always"
-        private const val MODE_PAUSE = "pause"
-        private const val MODE_DISABLED = "disabled"
-    }
-
-    private lateinit var statusText: TextView
-    private lateinit var overlayStatusText: TextView
-    private lateinit var selectedModeText: TextView
-    private lateinit var integrationStatusText: TextView
-    private lateinit var launchButton: Button
-
-    private var pendingOverlayStart = false
-
-    private val preferences by lazy {
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-    }
+    private external fun nativeSurfaceCreated(surface: Surface): Int
+    private external fun nativeRenderFrame(): Int
+    private external fun nativeSurfaceDestroyed()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,461 +39,362 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(12, 12, 18)
         window.navigationBarColor = Color.rgb(12, 12, 18)
 
-        buildLauncherScreen()
+        val nativeStatus = VmIntegrationManager.initialize()
 
-        // Initialize the Kotlin-to-Rust bridge.
-        integrationStatusText.text =
-            VmIntegrationManager.initialize()
+        val storageStatus = try {
+            VmClientStorage.initialize(this)
+            "VM Client private storage is ready."
+        } catch (error: Exception) {
+            "Storage error: ${error.message}"
+        }
 
-        refreshMinecraftStatus()
-        refreshOverlayStatus()
+        showHomeScreen(nativeStatus, storageStatus)
     }
 
-    private fun buildLauncherScreen() {
+    private fun showHomeScreen(
+        nativeStatus: String,
+        storageStatus: String
+    ) {
+        clientSessionOpen = false
+
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_VISIBLE
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(32), dp(24), dp(24))
+            setPadding(dp(24), dp(30), dp(24), dp(24))
             setBackgroundColor(Color.rgb(12, 12, 18))
         }
 
-        val scrollView = ScrollView(this).apply {
+        val scroll = ScrollView(this).apply {
             isFillViewport = true
             addView(root)
         }
 
         val title = TextView(this).apply {
             text = "VM CLIENT"
-            textSize = 32f
+            textSize = 30f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
         }
 
         val subtitle = TextView(this).apply {
-            text = "BEDROCK EDITION"
-            textSize = 13f
-            letterSpacing = 0.18f
-            setTextColor(Color.rgb(150, 150, 170))
+            text = "STANDALONE BEDROCK CLIENT"
+            textSize = 12f
+            letterSpacing = 0.14f
             gravity = Gravity.CENTER
-        }
-
-        val divider = View(this).apply {
-            setBackgroundColor(Color.rgb(65, 65, 85))
+            setTextColor(Color.rgb(150, 150, 170))
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setPadding(dp(20), dp(22), dp(20), dp(22))
             background = roundedBackground(
                 Color.rgb(25, 25, 35),
                 dp(16)
             )
         }
 
-        val statusHeading = createHeading("MINECRAFT INSTALLATION")
-
-        statusText = TextView(this).apply {
-            text = "Checking installation..."
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(12), 0, dp(12))
-        }
-
-        launchButton = Button(this).apply {
-            text = "LAUNCH MINECRAFT"
-            textSize = 14f
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener { launchMinecraft() }
-        }
-
-        val integrationHeading =
-            createHeading("NATIVE INTEGRATION").apply {
-                setPadding(0, dp(24), 0, dp(8))
-            }
-
-        integrationStatusText = TextView(this).apply {
-            text = "Initializing native core..."
-            textSize = 13f
-            setTextColor(Color.rgb(190, 210, 190))
-            setPadding(0, dp(4), 0, dp(8))
-        }
-
-        val overlayHeading =
-            createHeading("FLOATING INTERFACE").apply {
-                setPadding(0, dp(26), 0, 0)
-            }
-
-        overlayStatusText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(10), 0, dp(8))
-        }
-
-        val modeHeading =
-            createHeading("DISPLAY MODE").apply {
-                setPadding(0, dp(16), 0, dp(8))
-            }
-
-        selectedModeText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.rgb(190, 190, 210))
-            setPadding(0, dp(4), 0, dp(12))
-        }
-
-        val alwaysButton = Button(this).apply {
-            text = "Always visible"
-            isAllCaps = false
-            setOnClickListener { selectOverlayMode(MODE_ALWAYS) }
-        }
-
-        val pauseButton = Button(this).apply {
-            text = "Pause menu only"
-            isAllCaps = false
-            setOnClickListener { selectOverlayMode(MODE_PAUSE) }
-        }
-
-        val disabledButton = Button(this).apply {
-            text = "Disabled"
-            isAllCaps = false
-            setOnClickListener { selectOverlayMode(MODE_DISABLED) }
-        }
-
-        val refreshButton = Button(this).apply {
-            text = "Refresh Installation"
-            isAllCaps = false
-            setOnClickListener {
-                refreshMinecraftStatus()
-                refreshOverlayStatus()
-                integrationStatusText.text =
-                    VmIntegrationManager.initialize()
-            }
-        }
-
-        val footer = TextView(this).apply {
-            text = "VM Client • Bedrock Interface"
-            textSize = 12f
-            setTextColor(Color.rgb(110, 110, 130))
-            gravity = Gravity.CENTER
-        }
-
-        card.addView(statusHeading)
-        card.addView(statusText)
-        card.addView(launchButton, fullWidthParams(54))
-
-        card.addView(integrationHeading)
-        card.addView(integrationStatusText)
-
-        card.addView(overlayHeading)
-        card.addView(overlayStatusText)
-        card.addView(modeHeading)
-        card.addView(selectedModeText)
-
-        card.addView(alwaysButton, fullWidthParams(50))
-        card.addView(pauseButton, fullWidthParams(50))
-        card.addView(disabledButton, fullWidthParams(50))
-
-        card.addView(
-            refreshButton,
-            fullWidthParams(48).apply {
-                topMargin = dp(14)
-            }
-        )
-
-        root.addView(title, fullWidthWrapParams())
-
-        root.addView(
-            subtitle,
-            fullWidthWrapParams().apply {
-                topMargin = dp(6)
-            }
-        )
-
-        root.addView(
-            divider,
-            fullWidthParams(1).apply {
-                topMargin = dp(32)
-                bottomMargin = dp(28)
-            }
-        )
-
-        root.addView(card, fullWidthWrapParams())
-
-        root.addView(
-            footer,
-            fullWidthWrapParams().apply {
-                topMargin = dp(24)
-            }
-        )
-
-        setContentView(scrollView)
-        updateSelectedModeText()
-    }
-
-    private fun createHeading(textValue: String): TextView {
-        return TextView(this).apply {
-            text = textValue
+        val heading = TextView(this).apply {
+            text = "YOUR VM CLIENT SESSION"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(160, 160, 180))
         }
-    }
 
-    private fun fullWidthParams(height: Int):
-        LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(height)
-        )
-    }
-
-    private fun fullWidthWrapParams():
-        LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-    }
-
-    private fun refreshMinecraftStatus() {
-        val packageInfo = getMinecraftPackageInfo()
-
-        if (packageInfo == null) {
-            statusText.text =
-                "Minecraft package not detected.\n\n" +
-                "Expected package:\n$MINECRAFT_PACKAGE"
-
-            launchButton.isEnabled = false
-            return
+        val description = TextView(this).apply {
+            text =
+                "VM Client runs its own in-app session. " +
+                "It does not launch the Minecraft app installed " +
+                "on your phone. VM Client has its own private " +
+                "storage for worlds, resource packs and settings."
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(0, dp(14), 0, dp(18))
         }
 
-        val versionName = packageInfo.versionName ?: "Unknown"
+        val status = TextView(this).apply {
+            text = "$nativeStatus\n\n$storageStatus"
+            textSize = 12f
+            setTextColor(Color.rgb(175, 205, 180))
+            setPadding(0, 0, 0, dp(18))
+        }
 
-        val versionCode = if (Build.VERSION.SDK_INT >= 28) {
-            packageInfo.longVersionCode
+        val launchButton = Button(this).apply {
+            text = "LAUNCH VM CLIENT"
+            textSize = 14f
+            isAllCaps = false
+            setOnClickListener {
+                openClientSession()
+            }
+        }
+
+        card.addView(heading)
+        card.addView(description)
+        card.addView(status)
+
+        card.addView(
+            launchButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(54)
+            )
+        )
+
+        root.addView(
+            title,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        root.addView(
+            subtitle,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(30)
+            }
+        )
+
+        root.addView(
+            card,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        setContentView(scroll)
+    }
+
+    private fun openClientSession() {
+        clientSessionOpen = true
+
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+
+        enterImmersiveMode()
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        surfaceView = SurfaceView(this).apply {
+            holder.addCallback(this@MainActivity)
+        }
+
+        sessionStatusText = createSessionLabel(
+            "VM CLIENT SESSION"
+        )
+
+        val exitButton = createSessionLabel("EXIT").apply {
+            setOnClickListener {
+                closeClientSession()
+            }
+        }
+
+        root.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        root.addView(
+            sessionStatusText,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply {
+                leftMargin = dp(12)
+                topMargin = dp(12)
+            }
+        )
+
+        root.addView(
+            exitButton,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                rightMargin = dp(12)
+                topMargin = dp(12)
+            }
+        )
+
+        setContentView(root)
+    }
+
+    private fun createSessionLabel(value: String): TextView {
+        return TextView(this).apply {
+            text = value
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = roundedBackground(
+                Color.argb(185, 18, 18, 26),
+                dp(8)
+            )
+        }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        currentSurface = holder.surface
+    }
+
+    override fun surfaceChanged(
+        holder: SurfaceHolder,
+        format: Int,
+        width: Int,
+        height: Int
+    ) {
+        currentSurface = holder.surface
+
+        if (rendererStarted) {
+            stopRenderer()
+        }
+
+        startRenderer()
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        currentSurface = null
+        stopRenderer()
+    }
+
+    private fun startRenderer() {
+        if (!clientSessionOpen || rendererStarted) return
+
+        val surface = currentSurface ?: return
+        if (!surface.isValid) return
+
+        val result = try {
+            nativeSurfaceCreated(surface)
+        } catch (error: Throwable) {
+            -11
+        }
+
+        if (result == 1) {
+            rendererStarted = true
+            sessionStatusText.text = "VM CLIENT SESSION"
+
+            Choreographer.getInstance().postFrameCallback(this)
         } else {
-            @Suppress("DEPRECATION")
-            packageInfo.versionCode.toLong()
-        }
-
-        val appLabel = try {
-            packageManager.getApplicationLabel(
-                packageInfo.applicationInfo!!
-            ).toString()
-        } catch (_: Exception) {
-            "Unknown"
-        }
-
-        statusText.text =
-            "Package detected.\n\n" +
-            "App: $appLabel\n" +
-            "Package: $MINECRAFT_PACKAGE\n" +
-            "Version: $versionName\n" +
-            "Version code: $versionCode\n" +
-            "Installer: ${getInstallerSource()}\n\n" +
-            "Package detection does not verify official ownership."
-
-        launchButton.isEnabled = true
-    }
-
-    private fun getMinecraftPackageInfo(): PackageInfo? {
-        return try {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(MINECRAFT_PACKAGE, 0)
-        } catch (_: Exception) {
-            null
+            sessionStatusText.text =
+                "Renderer could not start ($result)"
         }
     }
 
-    private fun getInstallerSource(): String {
-        return try {
-            val installer = if (Build.VERSION.SDK_INT >= 30) {
-                packageManager
-                    .getInstallSourceInfo(MINECRAFT_PACKAGE)
-                    .installingPackageName
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.getInstallerPackageName(
-                    MINECRAFT_PACKAGE
-                )
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!rendererStarted) return
+
+        val result = try {
+            nativeRenderFrame()
+        } catch (error: Throwable) {
+            -12
+        }
+
+        if (result == 1) {
+            Choreographer.getInstance().postFrameCallback(this)
+        } else {
+            stopRenderer()
+
+            if (::sessionStatusText.isInitialized) {
+                sessionStatusText.text =
+                    "Renderer stopped ($result)"
             }
-
-            when (installer) {
-                "com.android.vending" -> "Google Play Store"
-                null -> "Unknown / unavailable"
-                else -> installer
-            }
-        } catch (_: Exception) {
-            "Unavailable"
         }
     }
 
-    private fun selectOverlayMode(mode: String) {
-        preferences.edit()
-            .putString(PREF_OVERLAY_MODE, mode)
-            .apply()
+    private fun stopRenderer() {
+        if (!rendererStarted) return
 
-        pendingOverlayStart = false
+        rendererStarted = false
 
-        when (mode) {
-            MODE_ALWAYS -> {
-                if (!Settings.canDrawOverlays(this)) {
-                    pendingOverlayStart = true
-
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-
-                    startActivity(intent)
-                } else {
-                    startFloatingService()
-                }
-            }
-
-            MODE_PAUSE -> {
-                stopFloatingService()
-
-                Toast.makeText(
-                    this,
-                    "Pause-only mode saved. Game integration is required to activate it.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-
-            MODE_DISABLED -> stopFloatingService()
-        }
-
-        updateSelectedModeText()
-        refreshOverlayStatus()
-    }
-
-    private fun updateSelectedModeText() {
-        val mode = preferences.getString(
-            PREF_OVERLAY_MODE,
-            MODE_ALWAYS
-        ) ?: MODE_ALWAYS
-
-        selectedModeText.text = when (mode) {
-            MODE_ALWAYS -> "Selected: Always visible"
-
-            MODE_PAUSE ->
-                "Selected: Pause menu only\n" +
-                "Waiting for Minecraft game integration."
-
-            MODE_DISABLED -> "Selected: Disabled"
-
-            else -> "Selected: Always visible"
-        }
-    }
-
-    private fun startFloatingService() {
-        if (!Settings.canDrawOverlays(this)) {
-            overlayStatusText.text =
-                "Overlay permission is not enabled."
-            return
-        }
-
-        val intent = Intent(
-            this,
-            FloatingOverlayService::class.java
-        ).apply {
-            action = FloatingOverlayService.ACTION_START
-        }
+        Choreographer.getInstance().removeFrameCallback(this)
 
         try {
-            startForegroundService(intent)
-            overlayStatusText.text =
-                "Floating interface is starting."
-        } catch (e: Exception) {
-            overlayStatusText.text =
-                "Could not start overlay: ${e.message}"
+            nativeSurfaceDestroyed()
+        } catch (_: Throwable) {
         }
     }
 
-    private fun stopFloatingService() {
-        stopService(
-            Intent(this, FloatingOverlayService::class.java)
+    private fun closeClientSession() {
+        stopRenderer()
+
+        if (::surfaceView.isInitialized) {
+            surfaceView.holder.removeCallback(this)
+        }
+
+        currentSurface = null
+        clientSessionOpen = false
+
+        showHomeScreen(
+            VmIntegrationManager.getStatus(),
+            "VM Client private storage is ready."
         )
-
-        overlayStatusText.text =
-            "Floating interface stopped."
-    }
-
-    private fun refreshOverlayStatus() {
-        val permissionGranted = Settings.canDrawOverlays(this)
-
-        val mode = preferences.getString(
-            PREF_OVERLAY_MODE,
-            MODE_ALWAYS
-        ) ?: MODE_ALWAYS
-
-        overlayStatusText.text =
-            "Overlay permission: " +
-            if (permissionGranted) "Granted" else "Not granted"
-
-        if (!permissionGranted && mode == MODE_ALWAYS) {
-            overlayStatusText.append(
-                "\nEnable permission to display the button."
-            )
-        }
-    }
-
-    private fun launchMinecraft() {
-        val intent =
-            packageManager.getLaunchIntentForPackage(
-                MINECRAFT_PACKAGE
-            )
-
-        if (intent == null) {
-            statusText.text =
-                "Minecraft is unavailable. Refresh to check again."
-            launchButton.isEnabled = false
-            return
-        }
-
-        try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                "Could not launch Minecraft: ${e.message}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
     }
 
     override fun onResume() {
         super.onResume()
 
-        if (::statusText.isInitialized) {
-            refreshMinecraftStatus()
-            refreshOverlayStatus()
-            updateSelectedModeText()
+        if (clientSessionOpen) {
+            enterImmersiveMode()
 
-            if (pendingOverlayStart &&
-                Settings.canDrawOverlays(this)
-            ) {
-                pendingOverlayStart = false
-
-                val mode = preferences.getString(
-                    PREF_OVERLAY_MODE,
-                    MODE_ALWAYS
-                )
-
-                if (mode == MODE_ALWAYS) {
-                    startFloatingService()
-                }
+            if (currentSurface?.isValid == true) {
+                startRenderer()
             }
         }
     }
 
+    override fun onPause() {
+        stopRenderer()
+        super.onPause()
+    }
+
+    override fun onBackPressed() {
+        if (clientSessionOpen) {
+            closeClientSession()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        stopRenderer()
+        super.onDestroy()
+    }
+
+    private fun enterImmersiveMode() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    }
+
     private fun dp(value: Int): Int {
-        return (
-            value * resources.displayMetrics.density
-        ).toInt()
+        return (value * resources.displayMetrics.density).toInt()
     }
 
     private fun roundedBackground(
